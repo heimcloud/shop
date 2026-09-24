@@ -42,6 +42,11 @@
                 default = null;
                 description = "Optional public Gitea base URL for account setup/clone hints (GITEA_BASE_URL), e.g. https://git.example.com.";
               };
+              labSeedFile = mkOption {
+                type = types.nullOr types.path;
+                default = null;
+                description = "Optional host path to a JSON lab-customer seed file (SHOP_LAB_SEED_FILE). Mounted read-only into the container; when null, lab seeding is skipped. Insert-if-missing only — never overwrites existing repo_slug or gitea_deploy_key_id.";
+              };
               siteUrl = mkOption {
                 type = types.nullOr types.str;
                 default = null;

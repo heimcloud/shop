@@ -54,14 +54,19 @@
                 if cfg.admin.readOnly
                 then "true"
                 else "false";
+            }
+            // lib.optionalAttrs (cfg.labSeedFile != null) {
+              SHOP_LAB_SEED_FILE = "/run/shop/lab-seed.json";
             };
           image = cfg.containers.shop;
           imageFile = shopImage;
           user = "${toString config.neo.core.uid}:${toString config.neo.core.gid}";
           autoStart = true;
-          volumes = [
-            "${shopAppdata}:/data"
-          ];
+          volumes =
+            [
+              "${shopAppdata}:/data"
+            ]
+            ++ lib.optional (cfg.labSeedFile != null) "${toString cfg.labSeedFile}:/run/shop/lab-seed.json:ro";
           networks = ["internal"];
         };
       };

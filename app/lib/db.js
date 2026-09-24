@@ -247,96 +247,87 @@ export function ensureCustomerRepoSlug(databaseOrId, maybeId) {
 }
 
 /**
- * Idempotent lab customer seeds (hattori / thatch) with fixed Credentials repo_slugs.
- * Called from migrate — forces exact slug; clears conflicting holders first.
+ * Optional lab customer seeds from SHOP_LAB_SEED_FILE (JSON array).
+ * Insert-if-missing only (keyed by email, else machine_label).
+ * Never overwrites an existing row's repo_slug or gitea_deploy_key_id.
+ * When env unset or file missing, skip seeding (neutral log, no values).
  */
 export function seedLabCustomers(database) {
-  const labs = [
-    {
-      email: "hattori@heimcloud.site",
-      display_name: "hattori",
-      machine_label: "hattori",
-      repo_slug: "KAKJWG9RM5",
-    },
-    {
-      email: "thatch@heimcloud.site",
-      display_name: "thatch",
-      machine_label: "thatch",
-      repo_slug: "W4ZGSG7SYJ",
-    },
-  ];
+  const seedPath = process.env.SHOP_LAB_SEED_FILE;
+  if (!seedPath || !String(seedPath).trim()) {
+    console.log("[db] lab seed file unset; skipping lab customer seeding");
+    return;
+  }
+  if (!fs.existsSync(seedPath)) {
+    console.log("[db] lab seed file missing; skipping lab customer seeding");
+    return;
+  }
+
+  let labs;
+  try {
+    const raw = fs.readFileSync(seedPath, "utf8");
+    labs = JSON.parse(raw);
+  } catch (err) {
+    console.warn(
+      "[db] lab seed file unreadable or invalid JSON; skipping lab customer seeding",
+    );
+    return;
+  }
+  if (!Array.isArray(labs)) {
+    console.warn("[db] lab seed file must be a JSON array; skipping");
+    return;
+  }
+
   const now = new Date().toISOString();
   for (const lab of labs) {
-    const byEmail = database
-      .prepare(`SELECT * FROM customers WHERE email = ?`)
-      .get(lab.email);
-    const bySlug = database
-      .prepare(`SELECT * FROM customers WHERE repo_slug = ?`)
-      .get(lab.repo_slug);
+    const email =
+      lab?.email != null && String(lab.email).trim() !== ""
+        ? String(lab.email).trim()
+        : null;
+    const machineLabel =
+      lab?.machine_label != null && String(lab.machine_label).trim() !== ""
+        ? String(lab.machine_label).trim()
+        : null;
+    const displayName =
+      lab?.display_name != null && String(lab.display_name).trim() !== ""
+        ? String(lab.display_name).trim()
+        : machineLabel;
+    const repoSlug =
+      lab?.repo_slug != null && String(lab.repo_slug).trim() !== ""
+        ? String(lab.repo_slug).trim()
+        : null;
 
-    if (bySlug && (!byEmail || bySlug.id !== byEmail.id)) {
-      database
-        .prepare(
-          `UPDATE customers SET repo_slug = NULL, updated_at = ? WHERE id = ?`,
-        )
-        .run(now, bySlug.id);
+    if (!email || !machineLabel || !repoSlug) {
+      console.warn(
+        "[db] lab seed entry missing email, machine_label, or repo_slug; skipping entry",
+      );
+      continue;
     }
 
-    if (byEmail) {
+    const byEmail = database
+      .prepare(`SELECT id FROM customers WHERE email = ?`)
+      .get(email);
+    if (byEmail) continue;
+
+    const byLabel = database
+      .prepare(
+        `SELECT id FROM customers WHERE machine_label = ? AND machine_label IS NOT NULL AND TRIM(machine_label) != ''`,
+      )
+      .get(machineLabel);
+    if (byLabel) continue;
+
+    try {
       database
         .prepare(
-          `UPDATE customers SET
-            display_name = ?,
-            machine_label = ?,
-            repo_slug = ?,
-            updated_at = ?
-          WHERE id = ?`,
+          `INSERT INTO customers (
+            email, stripe_customer_id, display_name, machine_label, repo_slug,
+            created_at, updated_at
+          ) VALUES (?, NULL, ?, ?, ?, ?, ?)`,
         )
-        .run(lab.display_name, lab.machine_label, lab.repo_slug, now, byEmail.id);
-    } else {
-      try {
-        database
-          .prepare(
-            `INSERT INTO customers (
-              email, stripe_customer_id, display_name, machine_label, repo_slug,
-              created_at, updated_at
-            ) VALUES (?, NULL, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            lab.email,
-            lab.display_name,
-            lab.machine_label,
-            lab.repo_slug,
-            now,
-            now,
-          );
-      } catch (err) {
-        // Race / unique: re-fetch by email and force fields
-        if (!String(err.message || "").includes("UNIQUE")) throw err;
-        const again = database
-          .prepare(`SELECT * FROM customers WHERE email = ?`)
-          .get(lab.email);
-        if (again) {
-          database
-            .prepare(
-              `UPDATE customers SET
-                display_name = ?,
-                machine_label = ?,
-                repo_slug = ?,
-                updated_at = ?
-              WHERE id = ?`,
-            )
-            .run(
-              lab.display_name,
-              lab.machine_label,
-              lab.repo_slug,
-              now,
-              again.id,
-            );
-        } else {
-          throw err;
-        }
-      }
+        .run(email, displayName, machineLabel, repoSlug, now, now);
+    } catch (err) {
+      // Unique race / collision — leave existing row untouched (never overwrite slug/key).
+      if (!String(err.message || "").includes("UNIQUE")) throw err;
     }
   }
 }

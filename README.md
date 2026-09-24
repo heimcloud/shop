@@ -97,12 +97,20 @@ Shop SQLite is the preferred **central ledger** linking customers ↔ Credential
 | `repo_slug` | Opaque Credentials repo id under `customers/<slug>` — never overwritten once set |
 | `neo_ssh_public_key` / `gitea_deploy_key_id` | Deploy-key attach state for Credentials |
 
-**Lab seeds** (idempotent on migrate):
+**Lab seeds** (optional, insert-if-missing on migrate):
+
+Lab customer rows are **not** hardcoded. Set `SHOP_LAB_SEED_FILE` to a JSON array of
+`{email, machine_label, display_name, repo_slug}` (Neo: `neo.services.shop.labSeedFile`,
+mounted read-only). If unset or missing, seeding is skipped. Existing rows are never
+updated — especially `repo_slug` and `gitea_deploy_key_id` — so a deploy cannot write a
+dead slug back into the live DB.
+
+Example seed shape (fake slugs only — never commit real customer slugs):
 
 | Email | display_name / machine_label | repo_slug |
 |-------|------------------------------|-----------|
-| `hattori@heimcloud.site` | hattori | `KAKJWG9RM5` |
-| `thatch@heimcloud.site` | thatch | `W4ZGSG7SYJ` |
+| `lab-a@example.com` | lab-a | `EXAMPLE00A1` |
+| `lab-b@example.com` | lab-b | `EXAMPLE00B2` |
 
 **Admin:** `/admin` overview · `/admin/customers` list (repo, SSH, active ents) · `/admin/customers/:id` detail with mismatch alerts (active entitlement without `ensure_config_overlay` job; SSH without gitea deploy key id; repo without SSH).
 
